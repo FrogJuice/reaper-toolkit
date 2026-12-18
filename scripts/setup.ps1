@@ -1,6 +1,6 @@
 # One-command setup of the REAPER toolkit on a new PC (e.g. a fresh clone at home).
 #
-#   git clone --recurse-submodules https://github.com/<you>/reaper-toolkit.git
+#   git clone --recurse-submodules https://github.com/FrogJuice/reaper-toolkit.git
 #   cd reaper-toolkit
 #   powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 #
