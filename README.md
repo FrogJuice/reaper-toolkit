@@ -20,14 +20,15 @@ powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
   - regenerates the test audio;
   - builds and installs TK Master and TK Flag;
   - installs the JSFX and REAPER scripts;
-  - writes `%APPDATA%\ReaperToolkit\config.json`, pointing at `<OneDrive>\ReaperToolkit\profiles`;
+  - writes `%APPDATA%\ReaperToolkit\config.json`, pointing at the repo's `profiles\` and `<OneDrive>\ReaperToolkit\library`;
   - writes `.mcp.json` for that folder;
   - runs a test pass.
 - **Per-user only:** nothing is installed system-wide, and it's safe to run again.
 - **Options:**
   - `-SkipBuild` while REAPER is open;
-  - `-ProfilesDir <folder>` if your profiles live somewhere else.
-- **Profiles and the song library** are in OneDrive, not git. Sign in to the same OneDrive and they sync.
+  - `-ProfilesDir <folder>` / `-LibraryDir <folder>` to use other locations.
+- **Profiles** are in git (`profiles\`), so the clone includes them. After rebuilding them, commit and push.
+- **The song library** (the analysis cache, only needed to rebuild profiles) is in OneDrive. Sign in to the same OneDrive and it syncs.
 - **Not in git:**
   - `third_party/tools` (pluginval, only needed for the validation scripts);
   - `shared/test_vectors/generated` (recreated by the setup script);
@@ -49,13 +50,13 @@ See `docs/step0-report.md` and `docs/dedicated-process.md`.
 
 ## Per-user config
 `%APPDATA%\ReaperToolkit\config.json` (format `tk.config` v1) tells GLUE and MASTER where shared
-files live. `profiles_dir` is currently `C:/Users/aidan/OneDrive/ReaperToolkit/profiles` (synced;
+files live. `profiles_dir` is the repo's `profiles/` folder (in git;
 profiles are small JSON with no audio).
 
 ## Step 2: profile builder
 `python -m tk_glue.profiles import --csv <liked.csv>` → `picks` → (edit `picks_review.csv`) → `approve` →
 `analyze [--music-dir D] [--playback]` → `build`. One-off: `oneoff --name X --file a.wav`.
-Workspace: `<profiles_dir>/../library` (stats only, no audio). Spec: `shared/spec/profile-builder-v1.md`.
+Workspace: `library_dir` from the config, default `<profiles_dir>/../library` (stats only, no audio). Spec: `shared/spec/profile-builder-v1.md`.
 Spotify setup: `docs/step2-spotify-setup.md`. Tests: `.\scripts\test-step2.ps1 [-Hardware]`.
 
 ## Step 4: CONTRIB (JSFX)

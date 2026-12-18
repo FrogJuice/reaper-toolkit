@@ -10,10 +10,11 @@
 # What it does:
 #   1. checks prerequisites                     5. builds + installs TK Master / TK Flag (per-user VST3 folder)
 #   2. fetches JUCE + REAPER SDK (submodules)   6. installs the CONTRIB JSFX and the REAPER scripts (bridge, names)
-#   3. creates glue\.venv with exact packages   7. writes %APPDATA%\ReaperToolkit\config.json (profiles folder)
+#   3. creates glue\.venv with exact packages   7. writes %APPDATA%\ReaperToolkit\config.json (profiles, library)
 #   4. regenerates the test audio               8. writes .mcp.json for this folder (the reaper-glue server)
 param(
-  [string]$ProfilesDir = "",    # default: <OneDrive>\ReaperToolkit\profiles (synced from the other PC)
+  [string]$ProfilesDir = "",    # default: the repo's profiles\ folder (in git)
+  [string]$LibraryDir = "",     # default: <OneDrive>\ReaperToolkit\library (analysis cache, only needed to rebuild profiles)
   [switch]$SkipTests,           # skip the quick test run at the end
   [switch]$SkipBuild            # skip building/installing the plugins (e.g. while REAPER is open)
 )
@@ -82,21 +83,23 @@ Write-Host "Bridge script: $sc\tk_bridge.lua (load it once in REAPER: Actions > 
 
 # ---------------------------------------------------------------- 7. config
 Step "Toolkit config"
-if (-not $ProfilesDir) {
+if (-not $ProfilesDir) { $ProfilesDir = Join-Path $root "profiles" }
+if (-not $LibraryDir) {
   $od = if ($env:OneDrive) { $env:OneDrive } else { "$env:USERPROFILE\OneDrive" }
-  $ProfilesDir = Join-Path $od "ReaperToolkit\profiles"
+  $LibraryDir = Join-Path $od "ReaperToolkit\library"
 }
-if (-not (Test-Path $ProfilesDir)) {
-  Write-Host "Note: $ProfilesDir doesn't exist yet. Sign in to the same OneDrive as the other PC and let it sync," -ForegroundColor Yellow
-  Write-Host "      or run again with -ProfilesDir <folder>. TK Master lists the *.profile.json files there." -ForegroundColor Yellow
+if (-not (Test-Path $LibraryDir)) {
+  Write-Host "Note: $LibraryDir doesn't exist (yet). It's only needed to rebuild profiles from your liked songs;" -ForegroundColor Yellow
+  Write-Host "      sign in to the same OneDrive and let it sync, or run again with -LibraryDir <folder>." -ForegroundColor Yellow
 }
 $cfgDir = "$env:APPDATA\ReaperToolkit"
 New-Item -ItemType Directory -Force $cfgDir | Out-Null
 $cfgFile = "$cfgDir\config.json"
 $cfg = if (Test-Path $cfgFile) { Get-Content $cfgFile -Raw | ConvertFrom-Json } else { [pscustomobject]@{ format = "tk.config"; version = 1 } }
 $cfg | Add-Member -NotePropertyName profiles_dir -NotePropertyValue ($ProfilesDir -replace '\\', '/') -Force
+$cfg | Add-Member -NotePropertyName library_dir -NotePropertyValue ($LibraryDir -replace '\\', '/') -Force
 [System.IO.File]::WriteAllText($cfgFile, ($cfg | ConvertTo-Json), (New-Object System.Text.UTF8Encoding $false))
-Write-Host "Config: $cfgFile -> profiles in $ProfilesDir"
+Write-Host "Config: $cfgFile -> profiles in $ProfilesDir, library in $LibraryDir"
 
 # ---------------------------------------------------------------- 8. Claude MCP config for this folder
 Step "Claude connection (.mcp.json, not stored in git: it holds this PC's paths)"

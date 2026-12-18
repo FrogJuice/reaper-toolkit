@@ -32,7 +32,9 @@ New PC: run `powershell -ExecutionPolicy Bypass -File scripts\setup.ps1` (see RE
 - **Never show REAPER windows or dialogs during automated tests.** Use the hidden-desktop runner (`scripts/lib`).
 
 ## Where things live (per PC)
-- **Profiles and song library:** `<OneDrive>\ReaperToolkit\profiles` and `...\library`, synced, not in git. Config: `%APPDATA%\ReaperToolkit\config.json`.
+- **Profiles:** the repo's `profiles\` folder, in git. TK Master lists the `*.profile.json` files there. After rebuilding profiles (`python -m tk_glue.profiles build`), commit and push them so the other PC gets them.
+- **Song library:** `<OneDrive>\ReaperToolkit\library` (stats cache, picks, job state; numbers only, no audio). It syncs through OneDrive and isn't in git. It's only needed to rebuild profiles.
+- **Config:** `%APPDATA%\ReaperToolkit\config.json` holds `profiles_dir` and `library_dir`; `setup.ps1` writes it.
 - **Plugins:** installed to `%LOCALAPPDATA%\Programs\Common\VST3`. Build with `scripts\build-plugins.ps1`, after closing REAPER (it locks the DLLs).
 - **Bridge folder:** `%USERPROFILE%\.reaper-toolkit\bridge`. The Claude desktop app sees a private copy of `%APPDATA%`, so the bridge doesn't live there.
 - **Python:** use `glue\.venv\Scripts\python.exe`. On Windows, `python3` can be the Store alias and hang.

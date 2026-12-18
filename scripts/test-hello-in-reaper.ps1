@@ -9,9 +9,17 @@ New-Item -ItemType Directory -Force $out | Out-Null
 
 python -c "import wave,struct,math,sys; w=wave.open(sys.argv[1],'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(48000); w.writeframes(b''.join(struct.pack('<h',int(8000*math.sin(2*math.pi*220*i/48000))) for i in range(48000*3))); w.close()" "$out\tone.wav"
 
+# TK Hello isn't installed permanently: copy the built bundle in for this test and remove it afterwards.
+$helloSrc = "$root\build\plugins-release\hello\TkHello_artefacts\Release\VST3\TK Hello.vst3"
+$helloDst = "$env:LOCALAPPDATA\Programs\Common\VST3\TK Hello.vst3"
+if (-not (Test-Path $helloSrc)) { Write-Host "FAIL: build TK Hello first (scripts\build-plugins.ps1)"; exit 1 }
+$helloTemp = -not (Test-Path $helloDst)
+if ($helloTemp) { Copy-Item $helloSrc $helloDst -Recurse }
+
 $env:TK_TEST_DIR = $out.Replace('\','/')
 $env:TK_PROBE_OUT = "$out\probe_result.json"
-$rc = & "$PSScriptRoot\lib\Invoke-HiddenReaper.ps1" -Script "$root\plugins\hello\test\probe_driver.lua" -OutDir $out -TimeoutSec $TimeoutSec
+try { $rc = & "$PSScriptRoot\lib\Invoke-HiddenReaper.ps1" -Script "$root\plugins\hello\test\probe_driver.lua" -OutDir $out -TimeoutSec $TimeoutSec }
+finally { if ($helloTemp) { Remove-Item $helloDst -Recurse -Force -ErrorAction SilentlyContinue } }
 $dialogs = @(Get-Content "$out\hidden-desktop.log" | Select-String 'DIALOG')
 Write-Host "REAPER exit: $rc; dialogs auto-dismissed: $($dialogs.Count)"
 $dialogs | ForEach-Object { Write-Host "  $($_.Line)" }

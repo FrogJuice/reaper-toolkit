@@ -1,7 +1,7 @@
 """Per-user toolkit config: %APPDATA%/ReaperToolkit/config.json (tk.config v1).
 
 TK_CONFIG overrides the path (tests use it). The library workspace (stats cache, picks, job state) lives
-next to the profiles folder: <profiles_dir>/../library. Nothing in it holds audio.
+where "library_dir" in the config says (default: <profiles_dir>/../library). Nothing in it holds audio.
 """
 import json
 import os

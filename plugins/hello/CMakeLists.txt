@@ -17,4 +17,5 @@ target_link_libraries(TkHello PRIVATE
   juce::juce_audio_utils
   juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
-tk_install_vst3(TkHello)
+# Not installed into your VST3 folder (it's only the Step 0 probe); scripts/test-hello-in-reaper.ps1
+# copies it in for the duration of that test.
