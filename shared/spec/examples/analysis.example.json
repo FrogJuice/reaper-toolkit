@@ -1,0 +1,64 @@
+{
+ "format": "tk.analysis",
+ "version": 1,
+ "generated": "2026-11-19T00:00:00Z",
+ "generator": "example",
+ "project": {
+  "path": "A:/Projects/example/example.rpp",
+  "tempo_bpm": 140,
+  "time_signature": "4/4",
+  "key": "E minor"
+ },
+ "settings": {
+  "pitch_cents": 20,
+  "timing_ms": 15,
+  "min_confidence": 0.6
+ },
+ "flags": [
+  {
+   "id": "f0001",
+   "track_guid": "{11111111-2222-3333-4444-555555555555}",
+   "track_name": "Vox",
+   "item_guid": "{AAAAAAAA-2222-3333-4444-555555555555}",
+   "take_guid": "{BBBBBBBB-2222-3333-4444-555555555555}",
+   "time_start_s": 12.5,
+   "time_end_s": 13.1,
+   "type": "pitch",
+   "source": "audio_mono",
+   "deviation": {
+    "value": -34,
+    "unit": "cents"
+   },
+   "confidence": 0.91,
+   "detail": {
+    "expected_note": "G4"
+   },
+   "suggested_fix": {
+    "kind": "take_pitch",
+    "amount": 0.34,
+    "unit": "semitones"
+   },
+   "status": "open"
+  },
+  {
+   "id": "f0002",
+   "track_guid": "{11111111-2222-3333-4444-666666666666}",
+   "track_name": "Snare",
+   "item_guid": "{CCCCCCCC-2222-3333-4444-555555555555}",
+   "time_start_s": 20.0,
+   "time_end_s": 20.05,
+   "type": "timing",
+   "source": "audio_mono",
+   "deviation": {
+    "value": 18.5,
+    "unit": "ms"
+   },
+   "confidence": 0.8,
+   "suggested_fix": {
+    "kind": "stretch_marker",
+    "amount": -0.0185,
+    "unit": "s"
+   }
+  }
+ ]
+}

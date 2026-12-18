@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "tk.track_stats.v1",
+  "title": "Per-track analysis stats (output of the streaming analysis core; also the Step 2 stats cache). Contains no audio.",
+  "type": "object",
+  "required": ["format", "version", "analyzer", "source", "sample_rate", "channels", "samples", "loudness", "peak", "spectrum"],
+  "additionalProperties": false,
+  "$defs": {
+    "dbOrNull": {"type": ["number", "null"]},
+    "bandArray": {"type": "array", "minItems": 61, "maxItems": 61},
+    "percentiles": {
+      "type": "object",
+      "required": ["p5", "p10", "p25", "p50", "p75", "p90", "p95"],
+      "additionalProperties": false,
+      "properties": {
+        "p5": {"$ref": "#/$defs/dbOrNull"}, "p10": {"$ref": "#/$defs/dbOrNull"}, "p25": {"$ref": "#/$defs/dbOrNull"},
+        "p50": {"$ref": "#/$defs/dbOrNull"}, "p75": {"$ref": "#/$defs/dbOrNull"}, "p90": {"$ref": "#/$defs/dbOrNull"},
+        "p95": {"$ref": "#/$defs/dbOrNull"}
+      }
+    }
+  },
+  "properties": {
+    "format": {"const": "tk.track_stats"},
+    "version": {"const": 1},
+    "analyzer": {
+      "type": "object", "required": ["impl", "core_version"],
+      "properties": {"impl": {"enum": ["cpp", "python"]}, "core_version": {"const": 1}}
+    },
+    "source": {
+      "type": "object", "required": ["kind"],
+      "properties": {
+        "kind": {"enum": ["file", "playback", "render", "live"]},
+        "id": {"type": "string", "description": "Stable key, e.g. ISRC or sha1 of file path+size+mtime"},
+        "path": {"type": "string"}, "title": {"type": "string"}, "artist": {"type": "string"},
+        "isrc": {"type": "string"}, "year": {"type": "integer"},
+        "playback_quality": {"type": "object", "description": "Step 2 loopback: calibration offset, dropouts, trimmed seconds"}
+      }
+    },
+    "sample_rate": {"type": "number", "minimum": 8000},
+    "channels": {"enum": [1, 2]},
+    "samples": {"type": "integer", "minimum": 0},
+    "loudness": {
+      "type": "object",
+      "required": ["integrated_lufs", "lra_lu", "max_momentary_lufs", "max_short_term_lufs", "short_term_percentiles", "short_term_histogram"],
+      "additionalProperties": false,
+      "properties": {
+        "integrated_lufs": {"$ref": "#/$defs/dbOrNull"},
+        "lra_lu": {"$ref": "#/$defs/dbOrNull"},
+        "max_momentary_lufs": {"$ref": "#/$defs/dbOrNull"},
+        "max_short_term_lufs": {"$ref": "#/$defs/dbOrNull"},
+        "short_term_percentiles": {"$ref": "#/$defs/percentiles"},
+        "short_term_histogram": {
+          "type": "object", "required": ["lo", "step", "counts"],
+          "properties": {"lo": {"const": -70}, "step": {"const": 1},
+                         "counts": {"type": "array", "items": {"type": "integer"}, "minItems": 70, "maxItems": 70}}
+        }
+      }
+    },
+    "peak": {
+      "type": "object",
+      "required": ["sample_peak_dbfs", "true_peak_dbtp", "rms_dbfs", "crest_db", "plr_db"],
+      "additionalProperties": false,
+      "properties": {
+        "sample_peak_dbfs": {"$ref": "#/$defs/dbOrNull"}, "true_peak_dbtp": {"$ref": "#/$defs/dbOrNull"},
+        "rms_dbfs": {"$ref": "#/$defs/dbOrNull"}, "crest_db": {"$ref": "#/$defs/dbOrNull"},
+        "plr_db": {"$ref": "#/$defs/dbOrNull"}
+      }
+    },
+    "spectrum": {
+      "type": "object",
+      "required": ["band_centers_hz", "power_db", "std_db", "width", "available", "frames"],
+      "additionalProperties": false,
+      "properties": {
+        "band_centers_hz": {"$ref": "#/$defs/bandArray", "items": {"type": "number"}},
+        "power_db": {"$ref": "#/$defs/bandArray", "items": {"$ref": "#/$defs/dbOrNull"}},
+        "std_db": {"$ref": "#/$defs/bandArray", "items": {"$ref": "#/$defs/dbOrNull"}},
+        "width": {"$ref": "#/$defs/bandArray", "items": {"type": ["number", "null"], "minimum": 0, "maximum": 1}},
+        "available": {"$ref": "#/$defs/bandArray", "items": {"type": "boolean"}},
+        "frames": {"type": "integer", "minimum": 0}
+      }
+    }
+  }
+}

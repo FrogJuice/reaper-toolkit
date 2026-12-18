@@ -1,0 +1,15 @@
+[project]
+name = "tk-glue"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["numpy", "scipy", "soundfile", "jsonschema"]
+
+[project.optional-dependencies]
+test = ["pytest", "pyloudnorm", "pyebur128"]
+# Step 7 audio analysis (project venv only). basic-pitch 0.4.0 is installed with --no-deps: its pins exclude Python 3.12,
+# but its ONNX model runs with onnxruntime and the deps below.
+analysis = ["librosa", "onnxruntime", "pretty_midi", "mir_eval", "resampy", "basic-pitch==0.4.0"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

@@ -1,0 +1,16 @@
+build/
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.vs/
+# never commit audio renders or caches of copyrighted audio
+*.wav
+*.flac
+*.mp3
+third_party/tools/
+
+# generated test audio (227 MB; deterministic, recreated by scripts/setup.ps1 or shared/test_vectors/generate.py)
+shared/test_vectors/generated/
+# this PC's paths (scripts/setup.ps1 writes it)
+.mcp.json

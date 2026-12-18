@@ -1,0 +1,291 @@
+desc:TK Contrib View (ReaperToolkit)
+//tags: analysis spectrum contribution
+//author: ReaperToolkit (personal use)
+// Stacked chart of which tracks contribute what in each 1/3-octave band, from every
+// TK Contrib Send in this REAPER session (shared gmem space TK_CONTRIB, spec: contrib-v1).
+// Usually placed on the master. Audio passes through untouched. Hover a band for the top
+// contributors; click a legend entry to highlight that track.
+options:gmem=TK_CONTRIB
+in_pin:left
+in_pin:right
+out_pin:left
+out_pin:right
+slider1:0<0,1,1{Live (1 s),Long-term average}>Averaging
+slider2:0<0,1,1{Share %,Level + share}>Display
+slider3:60<24,120,6>Level range (dB)
+
+@init
+ext_noinit = 1;
+gfx_ext_retina = 1;
+NB = 31; NSLOT = 128; STRIDE = 128; HDR = 64; NAME_MAX = 32; NAME_STRIDE = 33;
+G_VER = 0; G_NSLOT = 1; G_NB = 2; G_STRIDE = 3; G_MODE = 4; G_RESET = 5; G_IDCTR = 6; G_NAMES = 7;
+S_OWN = 0; S_BEAT = 1; S_TRACK = 2; S_CHAIN = 3; S_SR = 4; S_SECS = 5; S_TOTAL = 6; S_NLEN = 7; S_NAME = 8; S_BAND = 40;
+NAMES_BASE = HDR + NSLOT * STRIDE;               // written by tk_contrib_names.lua (optional)
+SUM_BASE = NAMES_BASE + 1024 * NAME_STRIDE;      // view summary (for scripts/tests)
+gmem[G_VER] = 1; gmem[G_NSLOT] = NSLOT; gmem[G_NB] = NB; gmem[G_STRIDE] = STRIDE; gmem[G_NAMES] = NAMES_BASE;
+gmem[G_MODE] = slider1;
+STALE_SEC = 3;
+// local memory
+LASTB = 0; LASTT = 256; LASTOWN = 512; ACTIVE = 768; TRK = 1024; COL = 1280;
+SHARE = 4096;        // SHARE[s*NB + b]
+TOT = 8192;          // total power per band
+ORDER = 8448;        // active slots sorted by track
+AVGSH = 8704;        // mean share across bands with signal
+#chr = " ";
+CUTOFF = 0.000000000001;      // bands quieter than -120 dBFS are treated as empty
+
+function scan() local(s, base, own, bt, now, b, p, t, n, i, j, tmp, cnt_b)
+(
+  now = time_precise();
+  nact = 0; s = 0;
+  loop(NSLOT,
+    base = HDR + s * STRIDE; own = gmem[base + S_OWN];
+    own > 0 ? (
+      bt = gmem[base + S_BEAT];
+      (bt != LASTB[s] || own != LASTOWN[s]) ? (LASTB[s] = bt; LASTOWN[s] = own; LASTT[s] = now; lastadv = now);
+      ACTIVE[s] = bt > 0;
+      TRK[s] = gmem[base + S_TRACK];
+      ACTIVE[s] ? (ORDER[nact] = s; nact += 1);
+    ) : ( ACTIVE[s] = 0; LASTOWN[s] = 0; );
+    s += 1;
+  );
+  // Free slots whose sender stopped (FX removed or bypassed) - only while other senders are
+  // still running, so stopping the transport freezes the chart instead of emptying it.
+  now - lastadv < 0.5 ? (
+    s = 0;
+    loop(NSLOT,
+      base = HDR + s * STRIDE; own = gmem[base + S_OWN];
+      own > 0 && now - LASTT[s] > STALE_SEC ? (atomic_setifequal(gmem[base + S_OWN], own, 0); ACTIVE[s] = 0);
+      s += 1;
+    );
+  );
+  // order active slots by track index (insertion sort, n <= 128)
+  i = 1;
+  loop(max(nact - 1, 0),
+    j = i; tmp = ORDER[i];
+    while (j > 0 && TRK[ORDER[j - 1]] > TRK[tmp] ? (ORDER[j] = ORDER[j - 1]; j -= 1; 1) : 0);
+    ORDER[j] = tmp; i += 1;
+  );
+  // totals and shares
+  b = 0;
+  loop(NB,
+    t = 0; i = 0;
+    loop(nact, s = ORDER[i]; ACTIVE[s] ? t += max(0, gmem[HDR + s * STRIDE + S_BAND + b]); i += 1);
+    TOT[b] = t;
+    i = 0;
+    loop(nact,
+      s = ORDER[i];
+      p = ACTIVE[s] ? max(0, gmem[HDR + s * STRIDE + S_BAND + b]) : 0;
+      SHARE[s * NB + b] = t > CUTOFF ? p / t : 0;
+      i += 1;
+    );
+    b += 1;
+  );
+  // mean share across non-empty bands (legend)
+  i = 0;
+  loop(nact,
+    s = ORDER[i]; p = 0; cnt_b = 0; b = 0;
+    loop(NB, TOT[b] > CUTOFF ? (p += SHARE[s * NB + b]; cnt_b += 1); b += 1);
+    AVGSH[s] = cnt_b ? p / cnt_b : 0;
+    i += 1;
+  );
+);
+
+function publish_summary() local(b, i, s, best, bs, base)
+(
+  base = SUM_BASE;
+  gmem[base + 0] = (blocks += 1);
+  gmem[base + 2] = nact;
+  b = 0;
+  loop(NB,
+    best = -1; bs = 0; i = 0;
+    loop(nact, s = ORDER[i]; SHARE[s * NB + b] > bs ? (bs = SHARE[s * NB + b]; best = s); i += 1);
+    gmem[base + 10 + 3 * b] = TOT[b];
+    gmem[base + 11 + 3 * b] = best;
+    gmem[base + 12 + 3 * b] = bs;
+    b += 1;
+  );
+);
+
+function slot_name(s, str) local(base, n, i, t, nbase)
+(
+  base = HDR + s * STRIDE; n = gmem[base + S_NLEN]; t = gmem[base + S_TRACK];
+  strcpy(str, "");
+  n > 0 ? (
+    i = 0; loop(min(n, NAME_MAX), str_setchar(#chr, 0, gmem[base + S_NAME + i]); strcat(str, #chr); i += 1);
+  ) : (
+    nbase = NAMES_BASE + max(0, min(1023, t + 1)) * NAME_STRIDE; n = gmem[nbase];
+    n > 0 ? (
+      i = 0; loop(min(n, NAME_MAX), str_setchar(#chr, 0, gmem[nbase + 1 + i]); strcat(str, #chr); i += 1);
+    ) : (
+      t < 0 ? strcpy(str, "Master") : sprintf(str, "Track %d", t + 1);
+    );
+  );
+  gmem[base + S_CHAIN] > 0 ? (sprintf(#tmpn, " (%d)", gmem[base + S_CHAIN] + 1); strcat(str, #tmpn));
+  str;
+);
+
+function band_label(b, str) local(fc)
+(
+  fc = 1000 * 2 ^ ((b - 17) / 3);
+  fc >= 1000 ? sprintf(str, "%gk", floor(fc / 100 + 0.5) / 10) : sprintf(str, "%d", floor(fc + 0.5));
+  str;
+);
+
+@slider
+gmem[G_MODE] = slider1;
+
+@block
+gmem[G_MODE] = slider1;
+scan();
+publish_summary();
+
+@gfx 900 460
+// Drawing helpers (used only by @gfx). Note: EEL2 has no 1e-12 style literals; write decimals.
+function set_slot_color(s, a) local(t, h, r, g, bb, k)
+(
+  // stable colour per track: golden-ratio hue walk
+  t = TRK[s] + 1 + gmem[HDR + s * STRIDE + S_CHAIN] * 7;
+  h = (t * 0.61803398875) - floor(t * 0.61803398875);
+  k = h * 6;
+  r = max(0, min(1, abs(k - 3) - 1)); g = max(0, min(1, 2 - abs(k - 2))); bb = max(0, min(1, 2 - abs(k - 4)));
+  gfx_set(0.25 + 0.65 * r, 0.25 + 0.65 * g, 0.25 + 0.65 * bb, a);
+);
+
+function button(x, y, w, h, label, on) local(hit)
+(
+  gfx_set(on ? 0.3 : 0.17, on ? 0.45 : 0.17, on ? 0.7 : 0.2, 1); gfx_rect(x, y, w, h);
+  gfx_set(0.45, 0.45, 0.5, 1); gfx_rect(x, y, w, h, 0);
+  gfx_set(1, 1, 1, 1); gfx_measurestr(label, tw, th);
+  gfx_x = x + (w - tw) / 2; gfx_y = y + (h - th) / 2; gfx_drawstr(label);
+  hit = click && mouse_x >= x && mouse_x < x + w && mouse_y >= y && mouse_y < y + h;
+  hit ? click = 0;
+  hit;
+);
+
+gfx_clear = 0x18181C;
+gfx_getchar();
+sc = gfx_ext_retina > 1 ? 2 : 1;
+gfx_setfont(1, "Arial", 14 * sc);
+gfx_setfont(2, "Arial", 12 * sc);
+gmem[SUM_BASE + 1] += 1;            // gfx frame counter (tests check the drawing code runs)
+scan();
+mcl = mouse_cap & 1; click = mcl && !lastm; lastm = mcl;
+pad = 10 * sc;
+
+// ---- top bar ----
+gfx_setfont(1);
+by = pad; bh = 24 * sc;
+button(pad, by, 90 * sc, bh, "Live (1 s)", slider1 == 0) ? (slider1 = 0; slider_automate(slider1); gmem[G_MODE] = 0);
+button(pad + 94 * sc, by, 120 * sc, bh, "Long-term avg", slider1 == 1) ? (slider1 = 1; slider_automate(slider1); gmem[G_MODE] = 1);
+button(pad + 222 * sc, by, 70 * sc, bh, "Reset", 0) ? atomic_add(gmem[G_RESET], 1);
+button(pad + 300 * sc, by, 80 * sc, bh, "Share %", slider2 == 0) ? (slider2 = 0; slider_automate(slider2));
+button(pad + 384 * sc, by, 110 * sc, bh, "Level + share", slider2 == 1) ? (slider2 = 1; slider_automate(slider2));
+gfx_set(0.6, 0.6, 0.65, 1); gfx_setfont(2);
+sprintf(#st, "%d track%s", nact, nact == 1 ? "" : "s");
+gfx_measurestr(#st, tw, th); gfx_x = gfx_w - pad - tw; gfx_y = by + (bh - th) / 2; gfx_drawstr(#st);
+
+// ---- layout ----
+legw = min(240 * sc, gfx_w * 0.3);
+cx0 = pad + 34 * sc; cy0 = by + bh + pad; cx1 = gfx_w - legw - 2 * pad; cy1 = gfx_h - pad - 18 * sc;
+cw = cx1 - cx0; ch = cy1 - cy0;
+gfx_set(0.11, 0.11, 0.13, 1); gfx_rect(cx0, cy0, cw, ch);
+
+nact == 0 ? (
+  gfx_set(0.6, 0.6, 0.65, 1); gfx_setfont(1);
+  #msg = "No TK Contrib Send is running. Add one per track and play.";
+  gfx_measurestr(#msg, tw, th); gfx_x = cx0 + (cw - tw) / 2; gfx_y = cy0 + (ch - th) / 2; gfx_drawstr(#msg);
+) : (
+  // max level for Level mode
+  maxdb = -200; b = 0;
+  loop(NB, TOT[b] > CUTOFF ? maxdb = max(maxdb, 10 * log10(TOT[b])); b += 1);
+  topdb = ceil(maxdb / 6) * 6;
+  // grid
+  gfx_setfont(2);
+  slider2 == 0 ? (
+    k = 0; loop(5, y = cy1 - k / 4 * ch; gfx_set(0.25, 0.25, 0.28, 1); gfx_line(cx0, y, cx1, y);
+      sprintf(#gl, "%d%%", k * 25); gfx_measurestr(#gl, tw, th); gfx_set(0.55, 0.55, 0.6, 1);
+      gfx_x = cx0 - tw - 4; gfx_y = y - th / 2; gfx_drawstr(#gl); k += 1);
+  ) : (
+    k = 0; loop(floor(slider3 / 12) + 1, y = cy0 + (k * 12) / slider3 * ch; gfx_set(0.25, 0.25, 0.28, 1); gfx_line(cx0, y, cx1, y);
+      sprintf(#gl, "%d", topdb - k * 12); gfx_measurestr(#gl, tw, th); gfx_set(0.55, 0.55, 0.6, 1);
+      gfx_x = cx0 - tw - 4; gfx_y = y - th / 2; gfx_drawstr(#gl); k += 1);
+  );
+  // stacked bars
+  bw = cw / NB; hoverb = -1;
+  (mouse_x >= cx0 && mouse_x < cx1 && mouse_y >= cy0 && mouse_y < cy1) ? hoverb = floor((mouse_x - cx0) / bw);
+  b = 0;
+  loop(NB,
+    x = cx0 + b * bw + 1; w = max(1, bw - 2);
+    TOT[b] > CUTOFF ? (
+      slider2 == 0 ? hb = ch : (
+        db = 10 * log10(TOT[b]);
+        hb = max(0, min(1, (db - (topdb - slider3)) / slider3)) * ch;
+      );
+      y = cy1; i = 0;
+      loop(nact,
+        s = ORDER[i]; sh = SHARE[s * NB + b];
+        sh > 0 ? (
+          hh = sh * hb;
+          set_slot_color(s, (hilite > 0 && hilite - 1 != s) ? 0.25 : 1);
+          gfx_rect(x, y - hh, w, hh + 0.5);
+          y -= hh;
+        );
+        i += 1;
+      );
+    );
+    b == hoverb ? (gfx_set(1, 1, 1, 0.12); gfx_rect(x - 1, cy0, w + 2, ch));
+    // x labels every octave
+    (b - 2) % 3 == 0 ? (band_label(b, #bl); gfx_measurestr(#bl, tw, th); gfx_set(0.55, 0.55, 0.6, 1);
+      gfx_x = x + w / 2 - tw / 2; gfx_y = cy1 + 3; gfx_drawstr(#bl));
+    b += 1;
+  );
+  // legend
+  lx = cx1 + pad; ly = cy0; gfx_setfont(2);
+  gfx_set(0.6, 0.6, 0.65, 1); gfx_x = lx; gfx_y = ly; gfx_drawstr("Track - mean share"); ly += 18 * sc;
+  i = 0; hidden = 0;
+  loop(nact,
+    s = ORDER[i];
+    (hidden == 0 && (ly + 32 * sc < gfx_h - pad || (i == nact - 1 && ly + 16 * sc < gfx_h - pad))) ? (
+      set_slot_color(s, (hilite > 0 && hilite - 1 != s) ? 0.35 : 1);
+      gfx_rect(lx, ly + 2 * sc, 10 * sc, 10 * sc);
+      slot_name(s, #nm); sprintf(#ls, "  %s  %d%%", #nm, floor(AVGSH[s] * 100 + 0.5));
+      gfx_set(hilite - 1 == s ? 1 : 0.85, hilite - 1 == s ? 1 : 0.85, hilite - 1 == s ? 1 : 0.9, 1);
+      gfx_x = lx + 12 * sc; gfx_y = ly; gfx_drawstr(#ls);
+      click && mouse_x >= lx && mouse_x < gfx_w && mouse_y >= ly && mouse_y < ly + 16 * sc ? (
+        hilite = hilite - 1 == s ? 0 : s + 1; click = 0;
+      );
+      ly += 16 * sc;
+    ) : hidden += 1;
+    i += 1;
+  );
+  hidden > 0 ? (
+    sprintf(#ls, "+%d more (enlarge the window)", hidden);
+    gfx_set(0.6, 0.6, 0.65, 1); gfx_x = lx; gfx_y = ly; gfx_drawstr(#ls);
+  );
+  click && mouse_x >= cx0 ? hilite = 0;
+  // hover tooltip: top 5 contributors in the band
+  hoverb >= 0 && TOT[hoverb] > CUTOFF ? (
+    band_label(hoverb, #bl);
+    sprintf(#tt, "%s Hz band   total %.1f dBFS", #bl, 10 * log10(TOT[hoverb]));
+    tx = min(mouse_x + 14, cx1 - 260 * sc); ty = cy0 + 6;
+    gfx_set(0.05, 0.05, 0.06, 0.92); gfx_rect(tx, ty, 260 * sc, (22 + 16 * min(5, nact)) * sc);
+    gfx_set(1, 1, 1, 1); gfx_x = tx + 6; gfx_y = ty + 4; gfx_drawstr(#tt);
+    // pick top 5 by repeated max
+    used0 = 12000; memset(used0, 0, NSLOT);
+    r = 0;
+    loop(min(5, nact),
+      best = -1; bs = -1; i = 0;
+      loop(nact, s = ORDER[i]; (!used0[s] && SHARE[s * NB + hoverb] > bs) ? (bs = SHARE[s * NB + hoverb]; best = s); i += 1);
+      best >= 0 && bs > 0 ? (
+        used0[best] = 1;
+        set_slot_color(best, 1); gfx_rect(tx + 6, ty + (24 + 16 * r) * sc, 8 * sc, 8 * sc);
+        slot_name(best, #nm);
+        pdb = TOT[hoverb] * bs > 0 ? 10 * log10(TOT[hoverb] * bs) : -200;
+        sprintf(#tl, "%s  %.1f%%  %.1f dB", #nm, bs * 100, pdb);
+        gfx_set(0.9, 0.9, 0.92, 1); gfx_x = tx + 18 * sc; gfx_y = ty + (21 + 16 * r) * sc; gfx_drawstr(#tl);
+        r += 1;
+      );
+    );
+  );
+);

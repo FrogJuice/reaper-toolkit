@@ -1,0 +1,242 @@
+desc:TK Contrib Send (ReaperToolkit)
+//tags: analysis spectrum contribution
+//author: ReaperToolkit (personal use)
+// Put one on every track/bus you want in the CONTRIB chart. Audio passes through untouched.
+// Measures 1/3-octave band power (31 bands, 20 Hz - 20 kHz) and publishes it in the shared
+// gmem space TK_CONTRIB (layout: shared/spec/contrib-v1.md). TK Contrib View draws it.
+options:gmem=TK_CONTRIB
+in_pin:left
+in_pin:right
+out_pin:left
+out_pin:right
+slider1:1<0,1,1{Off,On}>Publish
+
+@init
+ext_noinit = 1;            // keep slot, id and averages across transport start/stop
+ext_nodenorm = 1;
+gfx_ext_retina = 1;
+
+// ---- shared layout (contrib-v1) ----
+NB = 31; NSLOT = 128; STRIDE = 128; HDR = 64; NAME_MAX = 32;
+G_VER = 0; G_NSLOT = 1; G_NB = 2; G_STRIDE = 3; G_MODE = 4; G_RESET = 5; G_IDCTR = 6; G_NAMES = 7;
+S_OWN = 0; S_BEAT = 1; S_TRACK = 2; S_CHAIN = 3; S_SR = 4; S_SECS = 5; S_TOTAL = 6; S_NLEN = 7; S_NAME = 8; S_BAND = 40;
+NAMES_BASE = HDR + NSLOT * STRIDE;
+gmem[G_VER] = 1; gmem[G_NSLOT] = NSLOT; gmem[G_NB] = NB; gmem[G_STRIDE] = STRIDE; gmem[G_NAMES] = NAMES_BASE;
+
+myid == 0 ? myid = atomic_add(gmem[G_IDCTR], 1);   // unique per instance for this REAPER session
+myslot == 0 && !claimed_once ? myslot = -1;
+
+// ---- analysis setup ----
+// Rebuilt whenever srate changes. @init does not always rerun on a rate change (seen in REAPER 7.84:
+// instances created at the device rate kept 44.1 kHz tables while rendering at 48 kHz, which
+// stretched every band by 48/44.1), so @block checks srate too.
+FFTBUF = 0;          // 2N complex slots (L = real, R = imag), never crosses a 65536 boundary
+RING   = 65536;      // L ring [0,N), R ring [N,2N)
+WIN    = 131072;
+BLO    = 196608; BHI = BLO + 64; FR = BLO + 128; ACC = BLO + 192; LIVE = BLO + 256; OUTB = BLO + 320;
+TAU = 1.0;           // live-mode averaging time constant (s)
+function setup_rate() local(i, w, b, fc)
+(
+  sr_now = srate;
+  srate > 64000 ? N = 32768 : N = 16384;   // ~0.34 s window at 44.1/48 kHz, 2.9 Hz bins
+  HOP = N / 2;
+  df = srate / N;
+  W2 = 0; i = 0;
+  loop(N, w = 0.5 - 0.5 * cos(2 * $pi * i / N); WIN[i] = w; W2 += w * w; i += 1);
+  b = 0;
+  loop(NB,
+    fc = 1000 * 2 ^ ((b - 17) / 3);
+    BLO[b] = fc * 2 ^ (-1 / 6) / df;
+    BHI[b] = min(fc * 2 ^ (1 / 6) / df, N / 2 - 0.5);
+    b += 1;
+  );
+  memset(RING, 0, 2 * N); memset(ACC, 0, NB); memset(LIVE, 0, NB); memset(OUTB, 0, NB);
+  accn = 0; wp = 0; cnt = 0;
+);
+sr_now != srate ? setup_rate();
+#chr = " ";
+
+function analyze(nh) local(i, j, w, b, lo, hi, k, k2, kend, ov, bsum, norm, a, mode, rg, re1, im1, re2, im2, playing)
+(
+  i = 0; j = wp;
+  loop(N,
+    w = WIN[i];
+    FFTBUF[2 * i] = RING[j] * w; FFTBUF[2 * i + 1] = RING[N + j] * w;
+    i += 1; j += 1; j >= N ? j = 0;
+  );
+  fft(FFTBUF, N);
+  fft_permute(FFTBUF, N);
+  // |XL|^2 + |XR|^2 = (|Z_k|^2 + |Z_N-k|^2) / 2; one-sided mean square per channel, averaged over L/R
+  norm = 1 / (2 * N * W2);
+  b = 0;
+  loop(NB,
+    lo = BLO[b]; hi = BHI[b]; bsum = 0;
+    hi > lo ? (
+      k = max(1, floor(lo + 0.5)); kend = min(N / 2 - 1, floor(hi + 0.5));
+      kend >= k ? loop(kend - k + 1,
+        ov = min(hi, k + 0.5) - max(lo, k - 0.5);
+        ov > 0 ? (
+          k2 = N - k;
+          re1 = FFTBUF[2 * k]; im1 = FFTBUF[2 * k + 1]; re2 = FFTBUF[2 * k2]; im2 = FFTBUF[2 * k2 + 1];
+          bsum += ov * (re1 * re1 + im1 * im1 + re2 * re2 + im2 * im2);
+        );
+        k += 1;
+      );
+    );
+    FR[b] = bsum * norm;
+    b += 1;
+  );
+  mode = gmem[G_MODE]; rg = gmem[G_RESET];
+  (rg != my_reset || mode != my_mode) ? (
+    my_reset = rg; my_mode = mode;
+    memset(ACC, 0, NB); memset(LIVE, 0, NB); accn = 0;
+  );
+  // long-term: accumulate only while playing/recording/rendering (EEL2 names are case-insensitive:
+  // never name a local like a buffer, e.g. acc vs ACC)
+  playing = play_state == 1 || play_state == 5;
+  mode >= 1 ? (
+    playing ? (
+      accn += nh; b = 0;
+      loop(NB, ACC[b] += FR[b] * nh; OUTB[b] = ACC[b] / accn; b += 1);
+    );
+    secs = accn * HOP / srate;
+  ) : (
+    a = exp(-HOP * nh / (srate * TAU)); b = 0;
+    loop(NB, LIVE[b] = a * LIVE[b] + (1 - a) * FR[b]; OUTB[b] = LIVE[b]; b += 1);
+    secs = TAU;
+  );
+);
+
+function claim() local(s, o, done, base)
+(
+  myslot >= 0 && gmem[HDR + myslot * STRIDE + S_OWN] == myid ? 1 : (
+    myslot = -1; done = 0; s = pref;
+    loop(NSLOT,
+      done == 0 ? (
+        o = atomic_setifequal(gmem[HDR + s * STRIDE + S_OWN], 0, myid);
+        (o == 0 || o == myid) ? (
+          myslot = s; done = 1; claimed_once = 1;
+          base = HDR + s * STRIDE;
+          gmem[base + S_BEAT] = 0;
+        ) : ( s += 1; s >= NSLOT ? s = 0; );
+      );
+    );
+    done;
+  );
+);
+
+function publish() local(base, b, n, i, tot)
+(
+  track = get_host_placement(chainpos, hflags);
+  pref = max(0, min(NSLOT - 1, track + 1));       // master (-1) -> slot 0, track t -> t+1
+  claim() ? (
+    base = HDR + myslot * STRIDE;
+    gmem[base + S_TRACK] = track; gmem[base + S_CHAIN] = chainpos;
+    gmem[base + S_SR] = srate; gmem[base + S_SECS] = secs;
+    n = min(strlen(#label), NAME_MAX); gmem[base + S_NLEN] = n;
+    i = 0; loop(n, gmem[base + S_NAME + i] = str_getchar(#label, i); i += 1);
+    tot = 0; b = 0;
+    loop(NB, gmem[base + S_BAND + b] = OUTB[b]; tot += OUTB[b]; b += 1);
+    gmem[base + S_TOTAL] = tot;
+    beat += 1; gmem[base + S_BEAT] = beat;       // written last: readers see a complete frame
+  );
+);
+
+function release() local(base)
+(
+  myslot >= 0 ? (
+    base = HDR + myslot * STRIDE;
+    atomic_setifequal(gmem[base + S_OWN], myid, 0);
+    myslot = -1;
+  );
+);
+
+@slider
+!slider1 ? release();
+
+@block
+srate != sr_now ? setup_rate();
+slider1 ? (
+  cnt >= HOP ? (
+    nh = floor(cnt / HOP); cnt -= nh * HOP;
+    analyze(nh);
+    publish();
+  );
+  // keep ownership fresh even when no new frame (e.g. after the view freed a stale slot)
+  myslot < 0 || gmem[HDR + myslot * STRIDE + S_OWN] != myid ? publish();
+);
+
+@sample
+slider1 ? (
+  RING[wp] = spl0; RING[N + wp] = spl1;
+  wp += 1; wp >= N ? wp = 0;
+  cnt += 1;
+);
+
+@serialize
+file_var(0, ser_ver = 1);
+file_string(0, #label);
+
+@gfx 520 150
+gfx_clear = 0x1C1C20;
+gfx_setfont(1, "Arial", 15 * (1 + gfx_ext_retina) / 2 + 2);
+gfx_setfont(2, "Arial", 12 * (1 + gfx_ext_retina) / 2 + 2);
+pad = 10;
+// name field
+fx0 = pad; fy0 = pad; fw = gfx_w - 2 * pad; fh = 26;
+gfx_set(editing ? 0.22 : 0.15, editing ? 0.22 : 0.15, editing ? 0.28 : 0.18, 1);
+gfx_rect(fx0, fy0, fw, fh);
+gfx_set(0.45, 0.45, 0.5, 1); gfx_rect(fx0, fy0, fw, fh, 0);
+gfx_setfont(1);
+strlen(#label) ? strcpy(#shown, #label) : (
+  track < 0 ? strcpy(#shown, "Master") : sprintf(#shown, "Track %d", track + 1);
+);
+editing ? (
+  gfx_set(1, 1, 1, 1); gfx_x = fx0 + 6; gfx_y = fy0 + 5; gfx_drawstr(#label);
+  (time_precise() * 2) % 2 < 1 ? (gfx_x += 1; gfx_lineto(gfx_x, gfx_y + 15, 1));
+) : (
+  gfx_set(strlen(#label) ? 1 : 0.6, strlen(#label) ? 1 : 0.6, strlen(#label) ? 1 : 0.65, 1);
+  gfx_x = fx0 + 6; gfx_y = fy0 + 5; gfx_drawstr(#shown);
+  gfx_setfont(2); gfx_set(0.5, 0.5, 0.55, 1);
+  gfx_measurestr("click to name", tw, th); gfx_x = fx0 + fw - tw - 6; gfx_y = fy0 + 7;
+  gfx_drawstr(strlen(#label) ? "click to rename" : "click to name");
+);
+// mouse / keys
+mcl = mouse_cap & 1;
+mcl && !lastm ? (
+  (mouse_x >= fx0 && mouse_x < fx0 + fw && mouse_y >= fy0 && mouse_y < fy0 + fh) ? (
+    !editing ? (editing = 1; strcpy(#backup, #label));
+  ) : editing ? editing = 0;
+);
+lastm = mcl;
+editing ? (
+  while (
+    c = gfx_getchar();
+    c > 0 ? (
+      c == 13 ? editing = 0 :
+      c == 27 ? (editing = 0; strcpy(#label, #backup)) :
+      c == 8 ? (strlen(#label) > 0 ? str_delsub(#label, strlen(#label) - 1, 1)) :
+      (c >= 32 && c < 127 && strlen(#label) < NAME_MAX) ? (str_setchar(#chr, 0, c); strcat(#label, #chr));
+    );
+    c > 0;
+  );
+) : gfx_getchar();
+// status line
+gfx_setfont(2); gfx_set(0.6, 0.6, 0.65, 1);
+gfx_x = pad; gfx_y = fy0 + fh + 6;
+!slider1 ? gfx_drawstr("Publishing off") :
+myslot < 0 ? gfx_drawstr("Waiting for audio") :
+(sprintf(#st, "Slot %d  |  %s  |  frames %d", myslot, my_mode >= 1 ? "long-term average" : "live", beat); gfx_drawstr(#st));
+// mini spectrum (dBFS per band)
+cy0 = fy0 + fh + 26; ch = gfx_h - cy0 - pad; cw = gfx_w - 2 * pad;
+ch > 10 ? (
+  gfx_set(0.12, 0.12, 0.14, 1); gfx_rect(pad, cy0, cw, ch);
+  bw = cw / NB; b = 0;
+  loop(NB,
+    db = OUTB[b] > 0 ? 10 * log10(OUTB[b]) : -200;
+    hh = max(0, min(1, (db + 90) / 90)) * ch;
+    gfx_set(0.35, 0.62, 0.95, 0.9);
+    gfx_rect(pad + b * bw + 1, cy0 + ch - hh, max(1, bw - 2), hh);
+    b += 1;
+  );
+);

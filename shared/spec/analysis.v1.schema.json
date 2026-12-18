@@ -1,0 +1,216 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "tk.analysis.v1",
+  "title": "Per-project analysis sidecar (<project>.tk-analysis.json next to the .rpp). Written by GLUE, read by FLAG and MASTER.",
+  "type": "object",
+  "required": [
+    "format",
+    "version",
+    "project",
+    "generated",
+    "flags"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "tk.analysis"
+    },
+    "version": {
+      "const": 1
+    },
+    "generated": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "generator": {
+      "type": "string",
+      "description": "e.g. glue 0.1.0, or flag-plugin 0.1.0"
+    },
+    "project": {
+      "type": "object",
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "rpp_sha1": {
+          "type": "string",
+          "description": "Hash of the .rpp at analysis time, so stale sidecars are detected"
+        },
+        "tempo_bpm": {
+          "type": "number"
+        },
+        "time_signature": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string",
+          "description": "Detected or user-set, e.g. 'E minor'"
+        }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "description": "Thresholds used",
+      "properties": {
+        "pitch_cents": {
+          "type": "number"
+        },
+        "timing_ms": {
+          "type": "number"
+        },
+        "min_confidence": {
+          "type": "number"
+        }
+      }
+    },
+    "flags": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "track_guid",
+          "time_start_s",
+          "time_end_s",
+          "type",
+          "deviation",
+          "confidence",
+          "suggested_fix"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Stable within a sidecar, e.g. f0001"
+          },
+          "track_guid": {
+            "type": "string",
+            "pattern": "^\\{[0-9A-F-]{36}\\}$"
+          },
+          "track_name": {
+            "type": "string"
+          },
+          "item_guid": {
+            "type": "string",
+            "pattern": "^\\{[0-9A-F-]{36}\\}$"
+          },
+          "take_guid": {
+            "type": "string",
+            "pattern": "^\\{[0-9A-F-]{36}\\}$"
+          },
+          "time_start_s": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Project time"
+          },
+          "time_end_s": {
+            "type": "number",
+            "minimum": 0
+          },
+          "type": {
+            "enum": [
+              "pitch",
+              "timing",
+              "out_of_key",
+              "clash"
+            ]
+          },
+          "source": {
+            "enum": [
+              "audio_mono",
+              "audio_poly",
+              "midi"
+            ]
+          },
+          "deviation": {
+            "type": "object",
+            "required": [
+              "value",
+              "unit"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "value": {
+                "type": "number",
+                "description": "Signed. Positive = sharp / late"
+              },
+              "unit": {
+                "enum": [
+                  "cents",
+                  "ms",
+                  "semitones"
+                ]
+              }
+            }
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "detail": {
+            "type": "object",
+            "description": "e.g. detected note, expected note, grid position (PPQ), clashing track"
+          },
+          "suggested_fix": {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "enum": [
+                  "stretch_marker",
+                  "take_pitch",
+                  "pitch_envelope",
+                  "midi_note_move",
+                  "midi_note_pitch",
+                  "none"
+                ]
+              },
+              "amount": {
+                "type": "number",
+                "description": "Full-strength correction (s, semitones, or PPQ); apply x strength"
+              },
+              "unit": {
+                "enum": [
+                  "s",
+                  "semitones",
+                  "ppq"
+                ]
+              },
+              "midi_note_index": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "note": {
+                "type": "string"
+              }
+            }
+          },
+          "status": {
+            "enum": [
+              "open",
+              "accepted",
+              "rejected",
+              "fixed"
+            ],
+            "default": "open"
+          }
+        }
+      }
+    },
+    "mix_stats": {
+      "description": "Optional full-mix tk.track_stats v1 for MASTER's Learn",
+      "type": "object"
+    },
+    "mix_request_id": {
+      "type": "string",
+      "description": "Added in Step 9 (optional, v1-compatible): id of the TK Master request (tk.request) that this mix_stats answers"
+    }
+  }
+}

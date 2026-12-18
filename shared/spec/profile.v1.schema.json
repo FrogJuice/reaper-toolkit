@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "tk.profile.v1",
+  "title": "Mastering target profile: one track, a few tracks, or a genre family. Built from tk.track_stats v1.",
+  "type": "object",
+  "required": ["format", "version", "name", "created", "kind", "analysis_source", "sources", "track_count",
+               "band_centers_hz", "spectrum", "width", "loudness", "dynamics", "true_peak_dbtp"],
+  "additionalProperties": false,
+  "$defs": {
+    "stat": {
+      "type": "object", "required": ["mean", "std", "min", "max", "n"],
+      "additionalProperties": false,
+      "properties": {"mean": {"type": ["number", "null"]}, "std": {"type": ["number", "null"]},
+                     "min": {"type": ["number", "null"]}, "max": {"type": ["number", "null"]},
+                     "n": {"type": "integer", "minimum": 0}}
+    },
+    "bandNums": {"type": "array", "minItems": 61, "maxItems": 61, "items": {"type": ["number", "null"]}}
+  },
+  "properties": {
+    "format": {"const": "tk.profile"},
+    "version": {"const": 1},
+    "name": {"type": "string", "minLength": 1},
+    "description": {"type": "string"},
+    "created": {"type": "string", "format": "date-time"},
+    "kind": {"enum": ["single", "set", "family"]},
+    "family_id": {"type": "integer", "minimum": 1, "maximum": 8},
+    "era": {
+      "type": "object", "required": ["id", "label"], "additionalProperties": false,
+      "description": "Optional. Set on era profiles: only songs released in this mastering era (inclusive years).",
+      "properties": {"id": {"enum": ["classic", "loudness-war", "streaming"]}, "label": {"type": "string"},
+                     "from_year": {"type": "integer"}, "to_year": {"type": "integer"}}
+    },
+    "analysis_source": {"enum": ["file", "playback", "mixed"]},
+    "reliability": {"enum": ["ok", "low"], "description": "low when a family has < 15 analyzed tracks"},
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["id", "analysis_source"],
+        "properties": {
+          "id": {"type": "string"}, "title": {"type": "string"}, "artist": {"type": "string"},
+          "isrc": {"type": "string"}, "year": {"type": "integer"}, "path": {"type": "string"},
+          "analysis_source": {"enum": ["file", "playback"]},
+          "integrated_lufs": {"type": ["number", "null"]}
+        }
+      }
+    },
+    "track_count": {"type": "integer", "minimum": 1},
+    "band_centers_hz": {"type": "array", "minItems": 61, "maxItems": 61, "items": {"type": "number"}},
+    "spectrum": {
+      "type": "object",
+      "required": ["rel_db_mean", "rel_db_track_std", "rel_db_within_std", "confidence"],
+      "additionalProperties": false,
+      "description": "Band levels relative to each track's integrated loudness (power_db - integrated_lufs), averaged in dB across tracks.",
+      "properties": {
+        "rel_db_mean": {"$ref": "#/$defs/bandNums"},
+        "rel_db_track_std": {"$ref": "#/$defs/bandNums", "description": "Spread across tracks"},
+        "rel_db_within_std": {"$ref": "#/$defs/bandNums", "description": "Mean within-track spread over time"},
+        "confidence": {"type": "array", "minItems": 61, "maxItems": 61,
+                       "items": {"type": "number", "minimum": 0, "maximum": 1},
+                       "description": "0..1. Low above 16 kHz for playback sources, at unavailable bands, or with high track spread."}
+      }
+    },
+    "width": {
+      "type": "object", "required": ["mean", "track_std"], "additionalProperties": false,
+      "properties": {"mean": {"$ref": "#/$defs/bandNums"}, "track_std": {"$ref": "#/$defs/bandNums"}}
+    },
+    "loudness": {
+      "type": "object", "required": ["integrated_lufs", "lra_lu", "short_term_percentiles"], "additionalProperties": false,
+      "properties": {
+        "integrated_lufs": {"$ref": "#/$defs/stat"},
+        "lra_lu": {"$ref": "#/$defs/stat"},
+        "max_short_term_lufs": {"$ref": "#/$defs/stat"},
+        "short_term_percentiles": {
+          "type": "object", "description": "Per percentile (p5..p95), stat across tracks, relative to each track's integrated loudness",
+          "additionalProperties": {"$ref": "#/$defs/stat"}
+        }
+      }
+    },
+    "dynamics": {
+      "type": "object", "required": ["crest_db", "plr_db"], "additionalProperties": false,
+      "properties": {"crest_db": {"$ref": "#/$defs/stat"}, "plr_db": {"$ref": "#/$defs/stat"}}
+    },
+    "true_peak_dbtp": {"$ref": "#/$defs/stat"}
+  }
+}
